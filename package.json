@@ -1,0 +1,20 @@
+{
+  "name": "graphy-next-plugin-open-data-hub",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "GRAPHY-Next plugin: find and fetch open medical imaging datasets (Zenodo, TCIA, Kaggle) and see what is already on this computer. Research and education use only.",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "vite build && node tools/copy-ui.mjs",
+    "verify": "tsc --noEmit && vitest run && vite build && node tools/copy-ui.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "jsdom": "^25.0.1",
+    "typescript": "^5.5.4",
+    "vite": "^5.4.21",
+    "vitest": "^2.1.0"
+  }
+}

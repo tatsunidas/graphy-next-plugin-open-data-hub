@@ -1,0 +1,90 @@
+{
+ "hits": {
+  "hits": [
+   {
+    "id": 4995301,
+    "conceptrecid": "4995300",
+    "doi": "10.5061/dryad.587bb57",
+    "metadata": {
+     "title": "Data from: Technical note: rapid image-based field methods improve the quantification of termite mound structures and greenhouse-gas fluxes",
+     "description": "Termite mounds (TMs) mediate biogeochemical processes with global relevance, such as turnover of the important greenhouse gas methane (CH4). However, the complex internal and external morphology of TMs impede an accurate quantitative description. Here we present two novel field methods, photogrammet",
+     "license": {
+      "id": "cc-zero"
+     },
+     "access_right": "open",
+     "resource_type": {
+      "title": "Dataset",
+      "type": "dataset"
+     }
+    },
+    "files": [
+     {
+      "id": "68313b90-7a48-4614-a8ae-7ec28a5a3c72",
+      "key": "NauerPA_201806_termite-mound_Ms5-2016_CT-scan_raw.zip",
+      "size": 471716476,
+      "checksum": "md5:8a45a636def0ee5a94783b5828bdfb65",
+      "links": {
+       "self": "https://zenodo.org/api/records/4995301/files/NauerPA_201806_termite-mound_Ms5-2016_CT-scan_raw.zip/content"
+      }
+     },
+     {
+      "id": "66851afd-6470-41f9-961e-c74899b99eb9",
+      "key": "README.txt",
+      "size": 3769,
+      "checksum": "md5:016e06207a135e5c055706fd6d1c9bc0",
+      "links": {
+       "self": "https://zenodo.org/api/records/4995301/files/README.txt/content"
+      }
+     },
+     {
+      "id": "aa032059-acbc-431e-be8c-dd677858b75b",
+      "key": "PG_models.zip",
+      "size": 252416324,
+      "checksum": "md5:94b90530fa01dd1b48d98a9117fa18e4",
+      "links": {
+       "self": "https://zenodo.org/api/records/4995301/files/PG_models.zip/content"
+      }
+     },
+     {
+      "id": "b478b700-50c1-40c6-95ee-f1d9f70c7f62",
+      "key": "NauerPA_201806_termite-mound_Tp6-2016_CT-scan_raw.zip",
+      "size": 524434004,
+      "checksum": "md5:1a8804ce6d3dbc8f17441d5aed9af470",
+      "links": {
+       "self": "https://zenodo.org/api/records/4995301/files/NauerPA_201806_termite-mound_Tp6-2016_CT-scan_raw.zip/content"
+      }
+     }
+    ]
+   },
+   {
+    "id": 8382160,
+    "conceptrecid": "8382159",
+    "doi": "10.5281/zenodo.8382160",
+    "metadata": {
+     "title": "Dataset of 1000 CT Images of Thoracic Vertebrae with Segmentation",
+     "description": "<p>Dataset of 1000 CT Images of Thoracic Vertebrae with Segmentation</p>\n\n<p>B08 - DICOM scaled to 0-255</p>\n\n<p>B16 - DICOM 1:1 without Interslope</p>\n\n<p>B12 - DICOM scaled to 0-255 - division by 16 (4bits)</p>\n\n<p>BoneWnd - DICOM scaled to 0-255 - division by 8 (3bit), window of bone only<br>\n&nb",
+     "license": {
+      "id": "cc-by-4.0"
+     },
+     "access_right": "open",
+     "resource_type": {
+      "title": "Dataset",
+      "type": "dataset"
+     }
+    },
+    "files": [
+     {
+      "id": "da5c71db-efa0-4a02-b140-ac4cc2cb72da",
+      "key": "CT_Spine_dataset.zip",
+      "size": 497181610,
+      "checksum": "md5:3c2edc651afbadb7547ba340f50b0b0c",
+      "links": {
+       "self": "https://zenodo.org/api/records/8382160/files/CT_Spine_dataset.zip/content"
+      }
+     }
+    ]
+   }
+  ],
+  "total": 520
+ }
+}
