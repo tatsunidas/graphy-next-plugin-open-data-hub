@@ -1,0 +1,23 @@
+[
+ {
+  "SeriesInstanceUID": "1.2.840.113704.1.111.4116.1186756880.24",
+  "StudyInstanceUID": "1.2.840.113704.1.111.1664.1186756141.2",
+  "Modality": "CT",
+  "SeriesDescription": "SliceTh-5_SliceInc-2.5_ReconFilter-C",
+  "SeriesNumber": 5170,
+  "Collection": "Phantom FDA",
+  "PatientID": "NoduleLayout_1",
+  "Manufacturer": "Philips",
+  "ManufacturerModelName": "Mx8000 IDT 16",
+  "SoftwareVersions": "3.2.0",
+  "ImageCount": 119,
+  "TimeStamp": "2011-11-18 13:08:13.0",
+  "LicenseName": "Creative Commons Attribution-NonCommercial 3.0 Unported License",
+  "LicenseURI": "https://creativecommons.org/licenses/by-nc/3.0/",
+  "CollectionURI": "https://doi.org/10.7937/K9/TCIA.2015.ORBJKMUX",
+  "FileSize": 63671682,
+  "DateReleased": "2014-08-04 00:00:00.0",
+  "StudyDesc": "Scanner-Philips_Exp-100_Pitch-1.2_SlCol-16x1.5",
+  "StudyDate": "2007-08-10 00:00:00.0"
+ }
+]

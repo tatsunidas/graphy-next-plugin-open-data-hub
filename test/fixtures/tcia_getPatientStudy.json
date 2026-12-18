@@ -1,0 +1,26 @@
+[
+ {
+  "StudyInstanceUID": "1.3.6.1.4.1.14519.5.2.1.230990256327869100358151748539128406321",
+  "StudyDate": "2006-05-25 00:00:00.0",
+  "StudyDescription": "MR PROSTATE WO+W CONTRAST",
+  "PatientID": "Prostate-MRI-US-Biopsy-0024",
+  "Collection": "Prostate-MRI-US-Biopsy",
+  "SeriesCount": 3
+ },
+ {
+  "StudyInstanceUID": "1.3.6.1.4.1.14519.5.2.1.108454284526362480267821337495591719224",
+  "StudyDate": "2010-06-18 00:00:00.0",
+  "StudyDescription": "3D Rendering",
+  "PatientID": "Prostate-MRI-US-Biopsy-0024",
+  "Collection": "Prostate-MRI-US-Biopsy",
+  "SeriesCount": 1
+ },
+ {
+  "StudyInstanceUID": "1.3.6.1.4.1.14519.5.2.1.190944852173157216968095232257409621641",
+  "StudyDate": "2008-07-14 00:00:00.0",
+  "StudyDescription": "3D Rendering",
+  "PatientID": "Prostate-MRI-US-Biopsy-0024",
+  "Collection": "Prostate-MRI-US-Biopsy",
+  "SeriesCount": 1
+ }
+]

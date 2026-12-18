@@ -1,12 +1,34 @@
 {
-  "id": "my-plugin",
-  "name": "My Plugin",
+  "id": "vis-open-data-hub",
+  "name": "Open Data Hub",
   "version": "0.1.0",
-  "engines": { "graphy": ">=0.1.0", "os": ["win32", "darwin", "linux"] },
-  "description": "A GRAPHY-Next plugin created from the template.",
-  "author": "Your Name",
-  "homepage": "https://github.com/OWNER/REPO",
+  "engines": { "graphy": ">=0.9.1", "os": ["win32", "darwin", "linux"] },
+  "description": "公開されている医用画像データ（Zenodo・TCIA・Kaggle）を探して取得・取り込みし、手元に既にあるかを確かめる（研究・教育用）。",
+  "author": "Visionary Imaging Services, Inc.",
+  "homepage": "https://github.com/tatsunidas/graphy-next-plugin-open-data-hub",
   "license": "MIT",
-  "contributes": ["viewer2d.menu", "mainscreen.menu"],
-  "ui": "ui.js"
+  "contributes": ["mainscreen.menu"],
+  "ui": "ui.js",
+  "permissions": ["network", "ai-tools"],
+  "network": {
+    "hosts": ["zenodo.org", "services.cancerimagingarchive.net", "www.kaggle.com", "storage.googleapis.com"],
+    "secrets": [
+      { "name": "kaggle-token", "host": "www.kaggle.com", "scheme": "bearer" },
+      { "name": "kaggle-key", "host": "www.kaggle.com", "scheme": "basic" }
+    ]
+  },
+  "aiTools": [
+    {
+      "name": "open_data_catalog",
+      "description": "List the open medical imaging datasets in the Open Data Hub's bundled catalog: title, source, license, whether commercial use is allowed, modality, size and source page. Read only; does not contact any external service and does not download anything.",
+      "effect": "read",
+      "parameters": { "type": "object", "properties": {}, "required": [] }
+    },
+    {
+      "name": "open_data_local_status",
+      "description": "Report whether the datasets in the Open Data Hub catalog, and the datasets previously imported with it, are present in the local archive now (status, number of studies and images). Read only; returns no patient information and does not download anything.",
+      "effect": "read",
+      "parameters": { "type": "object", "properties": {}, "required": [] }
+    }
+  ]
 }

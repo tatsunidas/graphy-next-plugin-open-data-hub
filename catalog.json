@@ -1,0 +1,31 @@
+{
+  "version": "2026-12-18",
+  "datasets": [
+    {
+      "id": "tcia-prostate-mri-us-biopsy-0215-dwi",
+      "source": "tcia",
+      "title": "Prostate-MRI-US-Biopsy 0215 — axial DWI (calculated b-value), 24 images",
+      "description": "A small MR series (prostate, diffusion-weighted, derived calculated b-value images) from the TCIA collection Prostate-MRI-US-Biopsy. Small enough for a first download test.",
+      "modality": "MR",
+      "license": {
+        "name": "Creative Commons Attribution 4.0 International License",
+        "url": "https://creativecommons.org/licenses/by/4.0/"
+      },
+      "landingUrl": "https://doi.org/10.7937/TCIA.2020.A61IOC1A",
+      "expectedInstances": 24,
+      "studyInstanceUIDs": [
+        "1.3.6.1.4.1.14519.5.2.1.171158890427293367842503808015711470941"
+      ],
+      "notes": [
+        "tcia-citation"
+      ],
+      "files": [
+        {
+          "name": "1.3.6.1.4.1.14519.5.2.1.78485505130860068157010350516995609658.zip",
+          "url": "https://services.cancerimagingarchive.net/nbia-api/services/v1/getImage?SeriesInstanceUID=1.3.6.1.4.1.14519.5.2.1.78485505130860068157010350516995609658",
+          "bytes": 312270
+        }
+      ]
+    }
+  ]
+}

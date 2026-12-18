@@ -1,0 +1,16 @@
+[
+ {
+  "ref": "stpeteishii/read-dicom-set",
+  "title": "Read Dicom Set",
+  "subtitle": "To use libraries for reading dicom files under inernet-off environment",
+  "totalBytes": 36937632,
+  "url": "https://www.kaggle.com/datasets/stpeteishii/read-dicom-set",
+  "licenseName": "Unknown",
+  "lastUpdated": "2025-08-01T07:53:05.037Z",
+  "downloadCount": 992,
+  "currentVersionNumber": 8,
+  "ownerRef": "stpeteishii",
+  "isPrivate": false,
+  "usabilityRating": 0.625
+ }
+]
