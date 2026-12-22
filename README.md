@@ -5,8 +5,8 @@
 公開されている医用画像データを、GRAPHY-Next の中から **探して・取得して・取り込み**、**手元に既にあるか** を確かめるプラグインです。
 取得元は [Zenodo](https://zenodo.org)・[TCIA](https://www.cancerimagingarchive.net)（The Cancer Imaging Archive）・[Kaggle](https://www.kaggle.com) です。
 
-- 必要なもの: GRAPHY-Next の **デスクトップ版**。外部の公開データを取る host API（`host.net` ほか）を含む版が要ります。
-  この API は本体の 0.9.0 には入っていません（`plugin.json` の `engines.graphy` は、API を含む本体の版が決まったら合わせます）。
+- 必要なもの: GRAPHY-Next の **デスクトップ版 0.10.0 以降**（外部の公開データを取る host API `host.net` ほかを使います。0.9.0 以前では動きません）。
+- 本体 0.10.0 からは、インストーラに同梱されていて、最初から入っています（消すこともできます。消したものは自動では入れ直されません）。
 - 権限: `network`（通信先は下の 4 つだけ）、`ai-tools`（読み取りのツール 2 つ）
 
 ![カタログ](docs/images/catalog.png)
@@ -108,7 +108,7 @@ DICOM の 1 ファイル（`.dcm`）か、DICOM を入れた ZIP（`.zip`）で�
 - TCIA は、認証の要らない公開のコレクションだけです（制限つきのコレクションは一覧に出ません）。
 - TCIA の検査の一覧は、1 コレクション 200 件まで表示します（被験者番号・説明で絞れます）。
 - Zenodo のレコードは、ファイルを 40 件まで表示します（取り込めるものを先に、小さい順）。
-- Kaggle は、データセット全体を 1 つの ZIP で取得します（ファイル単位では選べません）。Kaggle の取得は、実際の配布元では確かめていません。
+- Kaggle は、データセット全体を 1 つの ZIP で取得します（ファイル単位では選べません）。Kaggle の取得は、公開のデータセット 1 件（CC0・約 66.5 MB・CT 226 枚）で確かめました（2026-12-22。確かめた範囲は [docs/sources.md](docs/sources.md)）。
 - 配布元の API の形が変わると、検索や取得ができなくなることがあります（確かめた日と内容は [docs/sources.md](docs/sources.md)）。
 
 ## カタログに足す
@@ -134,4 +134,4 @@ npm run verify   # 型・テスト・ビルド（ui.js を作り直す）
 
 ## ライセンス
 
-MIT（雛形のまま。確定待ち）。取得するデータのライセンスは、データごとに異なります。
+[GNU Affero General Public License v3.0 以降（AGPL-3.0-or-later）](LICENSE)。本体（GRAPHY-Next）と同じです。取得するデータのライセンスは、データごとに異なります。
