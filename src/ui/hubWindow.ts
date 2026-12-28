@@ -1,7 +1,7 @@
 import { acquire, type AcquireOutcome, type AcquireProgress } from "../app/acquire";
 import { parseCatalog } from "../core/catalog";
 import { formatBytes, totalBytes } from "../core/format";
-import { addRecord, localState, readRecords, removeRecord, uidsToCheck, writeRecords, type AcquiredRecord, type LocalState, type Presence } from "../core/local";
+import { addRecord, localState, readRecords, removeRecord, seriesToCheck, uidsToCheck, writeRecords, type AcquiredRecord, type LocalState, type Presence, type SeriesPresence } from "../core/local";
 import type { Dataset, DatasetFile, SourceId } from "../core/types";
 import { KAGGLE_SECRET_KEY, KAGGLE_SECRET_TOKEN, kaggleSearchUrl, parseKaggleSearch } from "../sources/kaggle";
 import { parseTciaCollections, parseTciaSeries, parseTciaStudies, tciaCollectionsUrl, tciaSeriesUrl, tciaStudiesUrl, type TciaStudy } from "../sources/tcia";
@@ -20,6 +20,8 @@ export interface HubHost {
     discardDownload: (downloadId: string) => Promise<void>;
   };
   findStudies?: (req: { studyInstanceUIDs: string[] }) => Promise<Presence[]>;
+  /** シリーズの照会（本体の新しい版だけ）。無ければ、検査の単位で確かめる。 */
+  findSeries?: (req: { seriesInstanceUIDs: string[] }) => Promise<SeriesPresence[]>;
   loadSettings?: () => Promise<Record<string, unknown>>;
   saveSettings?: (value: Record<string, unknown>) => Promise<{ ok: boolean; error?: string }>;
   secrets?: {
@@ -63,12 +65,14 @@ export function mountHub(container: HTMLElement, host: HubHost, catalogJson: unk
   }
   const net = host.net!;
   const findStudies = host.findStudies!;
+  const findSeries = host.findSeries ?? null;
 
   // ---- 状態 ----
   let tab: Tab = "catalog";
   let records: AcquiredRecord[] = [];
   let settings: Record<string, unknown> = {};
   const presence = new Map<string, Presence>();
+  const seriesPresence = new Map<string, SeriesPresence>();
   let running: { key: string; abort: AbortController; progress: AcquireProgress | null } | null = null;
   let lastResult: { key: string; kind: "ok" | "warn" | "err"; lines: string[] } | null = null;
   let confirming: { dataset: Dataset; files: DatasetFile[] } | null = null;
@@ -137,12 +141,28 @@ export function mountHub(container: HTMLElement, host: HubHost, catalogJson: unk
       for (const u of part) presence.delete(u);
       for (const p of res) presence.set(p.studyInstanceUID, p);
     }
+    if (!findSeries) return;
+    const series = new Set<string>();
+    for (const r of records) for (const u of seriesToCheck(null, r)) series.add(u);
+    for (const d of datasets) for (const u of d.seriesInstanceUIDs) series.add(u);
+    const allSeries = [...series];
+    for (let i = 0; i < allSeries.length; i += 500) {
+      const part = allSeries.slice(i, i + 500);
+      const res = await findSeries({ seriesInstanceUIDs: part });
+      for (const u of part) seriesPresence.delete(u);
+      for (const p of res) seriesPresence.set(p.seriesInstanceUID, p);
+    }
   }
 
   const recordOf = (key: string): AcquiredRecord | null => records.find((r) => r.key === key) ?? null;
-  const stateOf = (d: Pick<Dataset, "key" | "studyInstanceUIDs">): LocalState => {
+  const stateOf = (d: Pick<Dataset, "key" | "studyInstanceUIDs" | "seriesInstanceUIDs">): LocalState => {
     const rec = recordOf(d.key);
-    return localState(d, rec, uidsToCheck(d, rec).map((u) => presence.get(u)).filter((p): p is Presence => !!p));
+    return localState(
+      d,
+      rec,
+      uidsToCheck(d, rec).map((u) => presence.get(u)).filter((p): p is Presence => !!p),
+      findSeries ? seriesToCheck(d, rec).map((u) => seriesPresence.get(u)).filter((p): p is SeriesPresence => !!p) : null,
+    );
   };
 
   function visibleDatasets(): Dataset[] {
@@ -156,10 +176,17 @@ export function mountHub(container: HTMLElement, host: HubHost, catalogJson: unk
   }
 
   // ---- 部品 ----
+  /** 状態の内訳（何の単位で確かめたか・いくつあるか・画像の枚数）。 */
+  function statusDetail(st: LocalState): string {
+    if (st.basis === "series") return t("statusDetailSeries", { a: st.presentSeries, b: st.totalSeries, n: st.instances });
+    return t(st.status === "present" || st.status === "partial" ? "statusDetailStudyOnly" : "statusDetail", { a: st.presentStudies, b: st.totalStudies, n: st.instances });
+  }
+
   function statusChip(st: LocalState): HTMLElement {
     const key = `status_${st.status.replace(/-/g, "_")}` as MessageKey;
     const chip = h("span", { class: `odh-chip odh-st-${st.status}`, "data-testid": "odh-status", "data-status": st.status }, t(key));
-    if (st.status !== "not-acquired") chip.title = t("statusDetail", { a: st.presentStudies, b: st.totalStudies, n: st.instances });
+    if (st.status !== "not-acquired") chip.title = statusDetail(st);
+    chip.dataset.basis = st.basis;
     return chip;
   }
 
@@ -245,7 +272,7 @@ export function mountHub(container: HTMLElement, host: HubHost, catalogJson: unk
     }
 
     const files = chosenFiles(d);
-    const btn = h("button", { class: "odh-btn odh-primary", type: "button", "data-testid": "odh-acquire", disabled: files.length === 0 || !!running }, st.status === "not-acquired" ? t("acquire") : t("acquireAgain"));
+    const btn = h("button", { class: "odh-btn odh-primary", type: "button", "data-testid": "odh-acquire", disabled: files.length === 0 || !!running }, st.status === "not-acquired" || st.status === "study-present" ? t("acquire") : t("acquireAgain"));
     btn.addEventListener("click", () => {
       confirming = { dataset: d, files };
       render();
@@ -326,7 +353,7 @@ export function mountHub(container: HTMLElement, host: HubHost, catalogJson: unk
     render();
     let out: AcquireOutcome;
     try {
-      out = await acquire({ net, findStudies }, d, files, {
+      out = await acquire({ net, findStudies, ...(findSeries ? { findSeries } : {}) }, d, files, {
         signal: abort.signal,
         onProgress: (p) => {
           if (!running) return;
@@ -344,7 +371,7 @@ export function mountHub(container: HTMLElement, host: HubHost, catalogJson: unk
       render();
       return;
     }
-    const lines = [t("done", { n: out.record.instances, s: out.record.studyInstanceUIDs.length })];
+    const lines = [out.record.series ? t("doneSeries", { n: out.record.instances, s: out.record.series.length }) : t("done", { n: out.record.instances, s: out.record.studyInstanceUIDs.length })];
     if (out.skipped > 0) lines.push(t("doneSkipped", { n: out.skipped }));
     if (out.failed > 0) lines.push(t("doneFailed", { n: out.failed }));
     if (out.verifiedFiles > 0) lines.push(t("doneVerified", { a: out.verifiedFiles, b: out.fileCount }));
@@ -528,7 +555,7 @@ export function mountHub(container: HTMLElement, host: HubHost, catalogJson: unk
       return;
     }
     if (tc.study) {
-      const back = h("button", { class: "odh-btn", type: "button" }, t("tciaBack"));
+      const back = h("button", { class: "odh-btn", type: "button", "data-testid": "odh-tcia-back" }, t("tciaBack"));
       back.addEventListener("click", () => {
         tc.study = null;
         tc.series = null;
@@ -539,7 +566,7 @@ export function mountHub(container: HTMLElement, host: HubHost, catalogJson: unk
       return;
     }
     if (tc.collection) {
-      const back = h("button", { class: "odh-btn", type: "button" }, t("tciaBack"));
+      const back = h("button", { class: "odh-btn", type: "button", "data-testid": "odh-tcia-back" }, t("tciaBack"));
       back.addEventListener("click", () => {
         tc.collection = "";
         tc.studies = null;
@@ -549,7 +576,7 @@ export function mountHub(container: HTMLElement, host: HubHost, catalogJson: unk
       const all = tc.studies ?? [];
       const hit = q ? all.filter((s) => `${s.subjectId} ${s.description}`.toLowerCase().includes(q)) : all;
       const shown = hit.slice(0, TCIA_STUDY_ROWS);
-      const filter = h("input", { type: "search", value: tc.studyFilter, placeholder: t("tciaStudyFilter"), "aria-label": t("tciaStudyFilter") });
+      const filter = h("input", { type: "search", value: tc.studyFilter, placeholder: t("tciaStudyFilter"), "aria-label": t("tciaStudyFilter"), "data-testid": "odh-tcia-study-filter" });
       filter.addEventListener("change", () => {
         tc.studyFilter = filter.value;
         render();
@@ -609,7 +636,7 @@ export function mountHub(container: HTMLElement, host: HubHost, catalogJson: unk
     body.append(h("p", { class: "odh-small" }, t("localIntro")), h("div", { class: "odh-actions" }, refresh));
     if (records.length === 0) body.append(h("p", { class: "odh-msg", "data-testid": "odh-local-empty" }, t("localEmpty")));
     for (const r of records) {
-      const st = stateOf({ key: r.key, studyInstanceUIDs: [] });
+      const st = stateOf({ key: r.key, studyInstanceUIDs: [], seriesInstanceUIDs: [] });
       const forget = h("button", { class: "odh-btn", type: "button", "data-testid": "odh-forget", title: t("localForgetHelp") }, t("localForget"));
       forget.addEventListener("click", async () => {
         records = removeRecord(records, r.key);
@@ -628,7 +655,7 @@ export function mountHub(container: HTMLElement, host: HubHost, catalogJson: unk
             { class: "odh-meta" },
             h("span", { class: r.licenseName ? "odh-chip" : "odh-chip odh-chip-warn" }, r.licenseName || t("licenseUnknown")),
             h("span", {}, t("localAcquiredAt", { d: r.acquiredAt.slice(0, 10) })),
-            h("span", { "data-testid": "odh-local-detail" }, t("statusDetail", { a: st.presentStudies, b: st.totalStudies, n: st.instances })),
+            h("span", { "data-testid": "odh-local-detail" }, statusDetail(st)),
           ),
           r.landingUrl ? h("div", { class: "odh-url" }, `${t("landing")}: `, h("code", {}, r.landingUrl)) : null,
           h("div", { class: "odh-actions" }, forget),

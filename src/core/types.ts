@@ -40,6 +40,8 @@ export interface Dataset {
   moreFiles: number;
   /** 取り込むと入る検査の Study Instance UID（分かっているときだけ。手元にあるかの照会に使う）。 */
   studyInstanceUIDs: string[];
+  /** 取り込むと入るシリーズの Series Instance UID（分かっているときだけ。TCIA は 1 件）。あれば、手元にあるかはシリーズで照会する。 */
+  seriesInstanceUIDs: string[];
   /** 期待する画像の枚数（分かっているときだけ。取り込み後の確認に使う）。 */
   expectedInstances: number | null;
   /** 利用上の注意（引用の求めなど）。 */

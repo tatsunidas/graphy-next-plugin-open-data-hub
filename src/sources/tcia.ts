@@ -77,6 +77,8 @@ export function parseTciaSeriesRow(x: Record<string, any>): Dataset | null {
     files: [{ name: `${x.SeriesInstanceUID}.zip`, url: tciaImageUrl(x.SeriesInstanceUID), bytes: size, importable: true }],
     moreFiles: 0,
     studyInstanceUIDs: [x.StudyInstanceUID],
+    // 1 件 = 1 シリーズ。同じ検査のほかのシリーズと取り違えないよう、手元にあるかはシリーズで照会する
+    seriesInstanceUIDs: [x.SeriesInstanceUID],
     expectedInstances: count,
     notes: ["tcia-citation"],
   };

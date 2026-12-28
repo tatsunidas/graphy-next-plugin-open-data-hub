@@ -1,4 +1,4 @@
-const version = "2026-12-18";
+const version = "2026-12-28";
 const datasets = [
   {
     id: "tcia-prostate-mri-us-biopsy-0215-dwi",
@@ -14,6 +14,9 @@ const datasets = [
     expectedInstances: 24,
     studyInstanceUIDs: [
       "1.3.6.1.4.1.14519.5.2.1.171158890427293367842503808015711470941"
+    ],
+    seriesInstanceUIDs: [
+      "1.3.6.1.4.1.14519.5.2.1.78485505130860068157010350516995609658"
     ],
     notes: [
       "tcia-citation"
@@ -122,6 +125,8 @@ function parseCatalog(raw) {
     }
     const uids = Array.isArray(x.studyInstanceUIDs) ? x.studyInstanceUIDs : [];
     if (!uids.every(isUid)) return bad("studyInstanceUIDs");
+    const seriesUids = Array.isArray(x.seriesInstanceUIDs) ? x.seriesInstanceUIDs : [];
+    if (!seriesUids.every(isUid)) return bad("seriesInstanceUIDs");
     seen.add(id);
     datasets2.push({
       key: `catalog:${id}`,
@@ -134,6 +139,7 @@ function parseCatalog(raw) {
       files,
       moreFiles: 0,
       studyInstanceUIDs: uids,
+      seriesInstanceUIDs: seriesUids,
       expectedInstances,
       notes: (Array.isArray(x.notes) ? x.notes : []).filter((n) => typeof n === "string")
     });
@@ -160,14 +166,35 @@ function readRecords(settings) {
       landingUrl: typeof x.landingUrl === "string" ? x.landingUrl : null,
       acquiredAt: typeof x.acquiredAt === "string" ? x.acquiredAt : "",
       studyInstanceUIDs: uids,
-      instances: Number.isFinite(x.instances) ? Math.max(0, Math.trunc(x.instances)) : 0
+      instances: Number.isFinite(x.instances) ? Math.max(0, Math.trunc(x.instances)) : 0,
+      ...Array.isArray(x.series) ? { series: readSeries(x.series) } : {}
     });
   }
   return out;
 }
+function readSeries(raw) {
+  const out = [];
+  for (const r of raw) {
+    if (!r || typeof r !== "object") continue;
+    const x = r;
+    if (!isUid(x.uid) || out.some((o) => o.uid === x.uid)) continue;
+    out.push({ uid: x.uid, instances: Number.isFinite(x.instances) ? Math.max(0, Math.trunc(x.instances)) : 0 });
+  }
+  return out;
+}
+const sum = (series) => series.reduce((a, s) => a + s.instances, 0);
 function addRecord(records, rec) {
   const prev = records.find((r) => r.key === rec.key);
-  const merged = prev ? { ...rec, studyInstanceUIDs: [.../* @__PURE__ */ new Set([...prev.studyInstanceUIDs, ...rec.studyInstanceUIDs])], instances: Math.max(prev.instances, rec.instances) } : rec;
+  let merged = rec;
+  if (prev) {
+    const studyInstanceUIDs = [.../* @__PURE__ */ new Set([...prev.studyInstanceUIDs, ...rec.studyInstanceUIDs])];
+    if (rec.series) {
+      const series = [...(prev.series ?? []).filter((p) => !rec.series.some((s) => s.uid === p.uid)), ...rec.series];
+      merged = { ...rec, studyInstanceUIDs, series, instances: sum(series) };
+    } else {
+      merged = { ...rec, studyInstanceUIDs, instances: Math.max(prev.instances, rec.instances), ...prev.series ? { series: prev.series } : {} };
+    }
+  }
   return [merged, ...records.filter((r) => r.key !== rec.key)].slice(0, MAX_RECORDS);
 }
 function removeRecord(records, key) {
@@ -179,7 +206,31 @@ function writeRecords(settings, records) {
 function uidsToCheck(dataset, record) {
   return [.../* @__PURE__ */ new Set([...record?.studyInstanceUIDs ?? [], ...dataset?.studyInstanceUIDs ?? []])];
 }
-function localState(dataset, record, presence) {
+function seriesToCheck(dataset, record) {
+  return [.../* @__PURE__ */ new Set([...(record?.series ?? []).map((s) => s.uid), ...dataset?.seriesInstanceUIDs ?? []])];
+}
+function localState(dataset, record, presence, seriesPresence = null) {
+  const recSeries = record?.series ?? [];
+  const dsSeries = dataset?.seriesInstanceUIDs ?? [];
+  if (seriesPresence && (record ? recSeries.length > 0 : dsSeries.length > 0)) {
+    const byUid2 = new Map(seriesPresence.map((p) => [p.seriesInstanceUID, p]));
+    const wanted = record ? recSeries : dsSeries.map((uid) => ({ uid, instances: 0 }));
+    let presentSeries = 0;
+    let instances2 = 0;
+    let fewer = false;
+    for (const w of wanted) {
+      const p = byUid2.get(w.uid);
+      if (!p?.present) continue;
+      presentSeries++;
+      instances2 += p.instances;
+      if (p.instances < w.instances) fewer = true;
+    }
+    const base2 = { basis: "series", presentStudies: 0, totalStudies: 0, presentSeries, totalSeries: wanted.length, instances: instances2 };
+    if (!record) return { ...base2, status: presentSeries > 0 ? "present-elsewhere" : "not-acquired" };
+    if (presentSeries === 0) return { ...base2, status: "removed" };
+    if (presentSeries < wanted.length || fewer) return { ...base2, status: "partial" };
+    return { ...base2, status: "present" };
+  }
   const byUid = new Map(presence.map((p) => [p.studyInstanceUID, p]));
   const uids = record ? record.studyInstanceUIDs : dataset?.studyInstanceUIDs ?? [];
   let presentStudies = 0;
@@ -191,14 +242,19 @@ function localState(dataset, record, presence) {
       instances += p.instances;
     }
   }
-  const base = { presentStudies, totalStudies: uids.length, instances };
-  if (!record) return { ...base, status: presentStudies > 0 ? "present-elsewhere" : "not-acquired" };
+  const base = { basis: "study", presentStudies, totalStudies: uids.length, presentSeries: 0, totalSeries: 0, instances };
+  if (!record) {
+    if (presentStudies === 0) return { ...base, status: "not-acquired" };
+    return { ...base, status: dsSeries.length > 0 ? "study-present" : "present-elsewhere" };
+  }
   if (presentStudies === 0) return { ...base, status: "removed" };
   if (presentStudies < uids.length || instances < record.instances) return { ...base, status: "partial" };
   return { ...base, status: "present" };
 }
+const MAX_LOOKUP = 500;
 async function acquire(host, dataset, files, opts = {}) {
   const uids = /* @__PURE__ */ new Set();
+  const seriesUids = /* @__PURE__ */ new Set();
   let imported = 0;
   let skipped = 0;
   let failed = 0;
@@ -232,14 +288,28 @@ async function acquire(host, dataset, files, opts = {}) {
     skipped += imp.skipped ?? 0;
     failed += imp.failed ?? 0;
     for (const u of imp.studyInstanceUIDs ?? []) uids.add(u);
+    for (const u of imp.seriesInstanceUIDs ?? []) seriesUids.add(u);
   }
   if (uids.size === 0) {
     if (stop) return { ok: false, ...stop };
     return { ok: false, cancelled: false, error: "no-dicom", message: "", fileName: null };
   }
   opts.onProgress?.({ stage: "checking", fileIndex: files.length - 1, fileCount: files.length, fileName: "", receivedBytes: 0, totalBytes: -1 });
-  const presence = await host.findStudies({ studyInstanceUIDs: [...uids] });
-  const instances = presence.filter((p) => p.present).reduce((a, p) => a + p.instances, 0);
+  let instances;
+  let series = null;
+  if (host.findSeries && seriesUids.size > 0) {
+    series = [];
+    const all = [...seriesUids];
+    for (let i = 0; i < all.length; i += MAX_LOOKUP) {
+      for (const p of await host.findSeries({ seriesInstanceUIDs: all.slice(i, i + MAX_LOOKUP) })) {
+        if (p.present) series.push({ uid: p.seriesInstanceUID, instances: p.instances });
+      }
+    }
+    instances = series.reduce((a, s) => a + s.instances, 0);
+  } else {
+    const presence = await host.findStudies({ studyInstanceUIDs: [...uids] });
+    instances = presence.filter((p) => p.present).reduce((a, p) => a + p.instances, 0);
+  }
   const record = {
     key: dataset.key,
     title: dataset.title,
@@ -248,7 +318,8 @@ async function acquire(host, dataset, files, opts = {}) {
     landingUrl: dataset.landingUrl,
     acquiredAt: (opts.now?.() ?? /* @__PURE__ */ new Date()).toISOString(),
     studyInstanceUIDs: [...uids],
-    instances
+    instances,
+    ...series ? { series } : {}
   };
   return {
     ok: true,
@@ -293,6 +364,7 @@ function parseKaggleDataset(x, secret) {
     files: [{ name: `${ref.replace("/", "_")}.zip`, url: kaggleDownloadUrl(ref), bytes, importable: true, ...secret ? { secret } : {} }],
     moreFiles: 0,
     studyInstanceUIDs: [],
+    seriesInstanceUIDs: [],
     expectedInstances: null,
     notes: ["kaggle-mixed"]
   };
@@ -350,6 +422,8 @@ function parseTciaSeriesRow(x) {
     files: [{ name: `${x.SeriesInstanceUID}.zip`, url: tciaImageUrl(x.SeriesInstanceUID), bytes: size, importable: true }],
     moreFiles: 0,
     studyInstanceUIDs: [x.StudyInstanceUID],
+    // 1 件 = 1 シリーズ。同じ検査のほかのシリーズと取り違えないよう、手元にあるかはシリーズで照会する
+    seriesInstanceUIDs: [x.SeriesInstanceUID],
     expectedInstances: count,
     notes: ["tcia-citation"]
   };
@@ -418,6 +492,7 @@ function parseZenodoRecord(raw) {
     files: shown,
     moreFiles: files.length - shown.length,
     studyInstanceUIDs: (Array.isArray(r.studyInstanceUIDs) ? r.studyInstanceUIDs : []).filter(isUid),
+    seriesInstanceUIDs: [],
     expectedInstances: null,
     notes: []
   };
@@ -463,7 +538,10 @@ const ja = {
   status_partial: "一部だけ",
   status_removed: "削除済み",
   status_present_elsewhere: "手元にあり（別の経路）",
+  status_study_present: "同じ検査が手元にあり（シリーズは未確認）",
   statusDetail: "検査 {a}/{b}・画像 {n} 枚",
+  statusDetailSeries: "シリーズ {a}/{b}・画像 {n} 枚",
+  statusDetailStudyOnly: "検査 {a}/{b}・画像 {n} 枚（検査の単位で確認。シリーズの記録が無い取り込みです。もう一度取得すると、シリーズの単位で確かめられます）",
   acquire: "取得して取り込む",
   acquireAgain: "もう一度取得する",
   confirmTitle: "取得の確認",
@@ -481,6 +559,7 @@ const ja = {
   progressFile: "{i}/{n} {name}",
   stop: "中止",
   done: "取り込みました: 画像 {n} 枚（検査 {s} 件）。",
+  doneSeries: "取り込みました: 画像 {n} 枚（シリーズ {s} 本）。",
   doneSkipped: "取り込まなかったファイル: {n} 件（DICOM でないもの、または既にあるもの）。",
   doneFailed: "{n} 件は取り込めませんでした。",
   doneVerified: "チェックサムで照合したファイル: {a}/{b}。",
@@ -573,7 +652,10 @@ const en = {
   status_partial: "Partly present",
   status_removed: "Removed",
   status_present_elsewhere: "On this computer (imported elsewhere)",
+  status_study_present: "Same study is on this computer (series not checked)",
   statusDetail: "studies {a}/{b}, {n} images",
+  statusDetailSeries: "series {a}/{b}, {n} images",
+  statusDetailStudyOnly: "studies {a}/{b}, {n} images (checked per study: this import has no series record. Download it again to check per series)",
   acquire: "Download and import",
   acquireAgain: "Download again",
   confirmTitle: "Confirm download",
@@ -591,6 +673,7 @@ const en = {
   progressFile: "{i}/{n} {name}",
   stop: "Stop",
   done: "Imported {n} image(s) in {s} study(ies).",
+  doneSeries: "Imported {n} image(s) in {s} series.",
   doneSkipped: "Files not imported: {n} (not DICOM, or already present).",
   doneFailed: "{n} item(s) could not be imported.",
   doneVerified: "Files verified by checksum: {a}/{b}.",
@@ -683,6 +766,7 @@ const STYLE = `
 .odh-src{background:#d9e2ec;color:#102a43;font-weight:600}
 .odh-st-present{background:#c6f7e2;color:#014d40}
 .odh-st-present-elsewhere{background:#c6f7e2;color:#014d40}
+.odh-st-study-present{background:#fff3c4;color:#8d2b0b}
 .odh-st-partial{background:#fff3c4;color:#8d2b0b}
 .odh-st-removed{background:#ffe3e3;color:#8a041a}
 .odh-files{margin-top:8px;border-top:1px solid #e4e7eb;max-height:220px;overflow:auto}
@@ -749,10 +833,12 @@ function mountHub(container, host, catalogJson2) {
   }
   const net = host.net;
   const findStudies = host.findStudies;
+  const findSeries = host.findSeries ?? null;
   let tab = "catalog";
   let records = [];
   let settings = {};
   const presence = /* @__PURE__ */ new Map();
+  const seriesPresence = /* @__PURE__ */ new Map();
   let running = null;
   let lastResult = null;
   let confirming = null;
@@ -811,11 +897,27 @@ function mountHub(container, host, catalogJson2) {
       for (const u of part) presence.delete(u);
       for (const p of res) presence.set(p.studyInstanceUID, p);
     }
+    if (!findSeries) return;
+    const series = /* @__PURE__ */ new Set();
+    for (const r of records) for (const u of seriesToCheck(null, r)) series.add(u);
+    for (const d of datasets2) for (const u of d.seriesInstanceUIDs) series.add(u);
+    const allSeries = [...series];
+    for (let i = 0; i < allSeries.length; i += 500) {
+      const part = allSeries.slice(i, i + 500);
+      const res = await findSeries({ seriesInstanceUIDs: part });
+      for (const u of part) seriesPresence.delete(u);
+      for (const p of res) seriesPresence.set(p.seriesInstanceUID, p);
+    }
   }
   const recordOf = (key) => records.find((r) => r.key === key) ?? null;
   const stateOf = (d) => {
     const rec = recordOf(d.key);
-    return localState(d, rec, uidsToCheck(d, rec).map((u) => presence.get(u)).filter((p) => !!p));
+    return localState(
+      d,
+      rec,
+      uidsToCheck(d, rec).map((u) => presence.get(u)).filter((p) => !!p),
+      findSeries ? seriesToCheck(d, rec).map((u) => seriesPresence.get(u)).filter((p) => !!p) : null
+    );
   };
   function visibleDatasets() {
     if (tab === "catalog") return catalog.datasets;
@@ -826,10 +928,15 @@ function mountHub(container, host, catalogJson2) {
     }
     return [];
   }
+  function statusDetail(st) {
+    if (st.basis === "series") return t("statusDetailSeries", { a: st.presentSeries, b: st.totalSeries, n: st.instances });
+    return t(st.status === "present" || st.status === "partial" ? "statusDetailStudyOnly" : "statusDetail", { a: st.presentStudies, b: st.totalStudies, n: st.instances });
+  }
   function statusChip(st) {
     const key = `status_${st.status.replace(/-/g, "_")}`;
     const chip = h("span", { class: `odh-chip odh-st-${st.status}`, "data-testid": "odh-status", "data-status": st.status }, t(key));
-    if (st.status !== "not-acquired") chip.title = t("statusDetail", { a: st.presentStudies, b: st.totalStudies, n: st.instances });
+    if (st.status !== "not-acquired") chip.title = statusDetail(st);
+    chip.dataset.basis = st.basis;
     return chip;
   }
   function licenseBadges(d) {
@@ -906,7 +1013,7 @@ function mountHub(container, host, catalogJson2) {
       card.append(h("p", { class: "odh-small" }, verifyText(d, importable[0])));
     }
     const files = chosenFiles(d);
-    const btn = h("button", { class: "odh-btn odh-primary", type: "button", "data-testid": "odh-acquire", disabled: files.length === 0 || !!running }, st.status === "not-acquired" ? t("acquire") : t("acquireAgain"));
+    const btn = h("button", { class: "odh-btn odh-primary", type: "button", "data-testid": "odh-acquire", disabled: files.length === 0 || !!running }, st.status === "not-acquired" || st.status === "study-present" ? t("acquire") : t("acquireAgain"));
     btn.addEventListener("click", () => {
       confirming = { dataset: d, files };
       render();
@@ -981,7 +1088,7 @@ function mountHub(container, host, catalogJson2) {
     render();
     let out;
     try {
-      out = await acquire({ net, findStudies }, d, files, {
+      out = await acquire({ net, findStudies, ...findSeries ? { findSeries } : {} }, d, files, {
         signal: abort.signal,
         onProgress: (p) => {
           if (!running) return;
@@ -999,7 +1106,7 @@ function mountHub(container, host, catalogJson2) {
       render();
       return;
     }
-    const lines = [t("done", { n: out.record.instances, s: out.record.studyInstanceUIDs.length })];
+    const lines = [out.record.series ? t("doneSeries", { n: out.record.instances, s: out.record.series.length }) : t("done", { n: out.record.instances, s: out.record.studyInstanceUIDs.length })];
     if (out.skipped > 0) lines.push(t("doneSkipped", { n: out.skipped }));
     if (out.failed > 0) lines.push(t("doneFailed", { n: out.failed }));
     if (out.verifiedFiles > 0) lines.push(t("doneVerified", { a: out.verifiedFiles, b: out.fileCount }));
@@ -1171,7 +1278,7 @@ function mountHub(container, host, catalogJson2) {
       return;
     }
     if (tc.study) {
-      const back = h("button", { class: "odh-btn", type: "button" }, t("tciaBack"));
+      const back = h("button", { class: "odh-btn", type: "button", "data-testid": "odh-tcia-back" }, t("tciaBack"));
       back.addEventListener("click", () => {
         tc.study = null;
         tc.series = null;
@@ -1182,7 +1289,7 @@ function mountHub(container, host, catalogJson2) {
       return;
     }
     if (tc.collection) {
-      const back = h("button", { class: "odh-btn", type: "button" }, t("tciaBack"));
+      const back = h("button", { class: "odh-btn", type: "button", "data-testid": "odh-tcia-back" }, t("tciaBack"));
       back.addEventListener("click", () => {
         tc.collection = "";
         tc.studies = null;
@@ -1192,7 +1299,7 @@ function mountHub(container, host, catalogJson2) {
       const all = tc.studies ?? [];
       const hit = q ? all.filter((s) => `${s.subjectId} ${s.description}`.toLowerCase().includes(q)) : all;
       const shown = hit.slice(0, TCIA_STUDY_ROWS);
-      const filter2 = h("input", { type: "search", value: tc.studyFilter, placeholder: t("tciaStudyFilter"), "aria-label": t("tciaStudyFilter") });
+      const filter2 = h("input", { type: "search", value: tc.studyFilter, placeholder: t("tciaStudyFilter"), "aria-label": t("tciaStudyFilter"), "data-testid": "odh-tcia-study-filter" });
       filter2.addEventListener("change", () => {
         tc.studyFilter = filter2.value;
         render();
@@ -1252,7 +1359,7 @@ function mountHub(container, host, catalogJson2) {
     body.append(h("p", { class: "odh-small" }, t("localIntro")), h("div", { class: "odh-actions" }, refresh));
     if (records.length === 0) body.append(h("p", { class: "odh-msg", "data-testid": "odh-local-empty" }, t("localEmpty")));
     for (const r of records) {
-      const st = stateOf({ key: r.key, studyInstanceUIDs: [] });
+      const st = stateOf({ key: r.key, studyInstanceUIDs: [], seriesInstanceUIDs: [] });
       const forget = h("button", { class: "odh-btn", type: "button", "data-testid": "odh-forget", title: t("localForgetHelp") }, t("localForget"));
       forget.addEventListener("click", async () => {
         records = removeRecord(records, r.key);
@@ -1271,7 +1378,7 @@ function mountHub(container, host, catalogJson2) {
             { class: "odh-meta" },
             h("span", { class: r.licenseName ? "odh-chip" : "odh-chip odh-chip-warn" }, r.licenseName || t("licenseUnknown")),
             h("span", {}, t("localAcquiredAt", { d: r.acquiredAt.slice(0, 10) })),
-            h("span", { "data-testid": "odh-local-detail" }, t("statusDetail", { a: st.presentStudies, b: st.totalStudies, n: st.instances }))
+            h("span", { "data-testid": "odh-local-detail" }, statusDetail(st))
           ),
           r.landingUrl ? h("div", { class: "odh-url" }, `${t("landing")}: `, h("code", {}, r.landingUrl)) : null,
           h("div", { class: "odh-actions" }, forget)
@@ -1368,16 +1475,29 @@ const aiTools = {
     const c = parseCatalog(catalogJson);
     const records = readRecords(await host.loadSettings());
     const keys = /* @__PURE__ */ new Map();
-    for (const d of c.datasets) keys.set(d.key, { title: d.title, uids: d.studyInstanceUIDs });
-    for (const r of records) if (!keys.has(r.key)) keys.set(r.key, { title: r.title, uids: [] });
+    for (const d of c.datasets) keys.set(d.key, { title: d.title, uids: d.studyInstanceUIDs, series: d.seriesInstanceUIDs });
+    for (const r of records) if (!keys.has(r.key)) keys.set(r.key, { title: r.title, uids: [], series: [] });
     const all = [...new Set([...keys.values()].flatMap((k) => k.uids).concat(records.flatMap((r) => r.studyInstanceUIDs)))].slice(0, 500);
     const presence = all.length ? await host.findStudies({ studyInstanceUIDs: all }) : [];
+    const allSeries = [...new Set([...keys.values()].flatMap((k) => k.series).concat(records.flatMap((r) => seriesToCheck(null, r))))].slice(0, 500);
+    const seriesPresence = host.findSeries ? allSeries.length ? await host.findSeries({ seriesInstanceUIDs: allSeries }) : [] : null;
     const items = [...keys.entries()].slice(0, 20).map(([key, k]) => {
       const rec = records.find((r) => r.key === key) ?? null;
-      const ds = { studyInstanceUIDs: k.uids };
+      const ds = { studyInstanceUIDs: k.uids, seriesInstanceUIDs: k.series };
       const wanted = new Set(uidsToCheck(ds, rec));
-      const st = localState(ds, rec, presence.filter((p) => wanted.has(p.studyInstanceUID)));
-      return { key, title: k.title.slice(0, 120), status: st.status, studiesPresent: st.presentStudies, studiesKnown: st.totalStudies, images: st.instances };
+      const wantedSeries = new Set(seriesToCheck(ds, rec));
+      const st = localState(ds, rec, presence.filter((p) => wanted.has(p.studyInstanceUID)), seriesPresence ? seriesPresence.filter((p) => wantedSeries.has(p.seriesInstanceUID)) : null);
+      return {
+        key,
+        title: k.title.slice(0, 120),
+        status: st.status,
+        checkedPer: st.basis,
+        studiesPresent: st.presentStudies,
+        studiesKnown: st.totalStudies,
+        seriesPresent: st.presentSeries,
+        seriesKnown: st.totalSeries,
+        images: st.instances
+      };
     });
     return { count: items.length, items };
   }

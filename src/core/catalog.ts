@@ -78,6 +78,8 @@ export function parseCatalog(raw: unknown): CatalogResult {
     }
     const uids: unknown[] = Array.isArray(x.studyInstanceUIDs) ? x.studyInstanceUIDs : [];
     if (!uids.every(isUid)) return bad("studyInstanceUIDs");
+    const seriesUids: unknown[] = Array.isArray(x.seriesInstanceUIDs) ? x.seriesInstanceUIDs : [];
+    if (!seriesUids.every(isUid)) return bad("seriesInstanceUIDs");
     seen.add(id);
     datasets.push({
       key: `catalog:${id}`,
@@ -90,6 +92,7 @@ export function parseCatalog(raw: unknown): CatalogResult {
       files,
       moreFiles: 0,
       studyInstanceUIDs: uids as string[],
+      seriesInstanceUIDs: seriesUids as string[],
       expectedInstances,
       notes: (Array.isArray(x.notes) ? x.notes : []).filter((n: unknown): n is string => typeof n === "string"),
     });

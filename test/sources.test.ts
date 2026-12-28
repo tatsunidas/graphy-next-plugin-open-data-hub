@@ -86,6 +86,8 @@ describe("tcia", () => {
     expect(d.license.url).toBe("https://creativecommons.org/licenses/by-nc/3.0/");
     expect(d.expectedInstances).toBe(119);
     expect(d.studyInstanceUIDs).toEqual(["1.2.840.113704.1.111.1664.1186756141.2"]);
+    // 1 件 = 1 シリーズ。手元にあるかは、このシリーズで照会する
+    expect(d.seriesInstanceUIDs).toEqual(["1.2.840.113704.1.111.4116.1186756880.24"]);
     expect(d.files[0].bytes).toBe(63671682);
     expect(d.files[0].expect).toBeUndefined();
     expect(d.landingUrl).toBe("https://doi.org/10.7937/K9/TCIA.2015.ORBJKMUX");
