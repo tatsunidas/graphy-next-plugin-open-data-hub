@@ -45,6 +45,7 @@ export function parseKaggleDataset(x: Record<string, any>, secret: string | null
     files: [{ name: `${ref.replace("/", "_")}.zip`, url: kaggleDownloadUrl(ref), bytes, importable: true, ...(secret ? { secret } : {}) }],
     moreFiles: 0,
     studyInstanceUIDs: [],
+    seriesInstanceUIDs: [],
     expectedInstances: null,
     notes: ["kaggle-mixed"],
   };

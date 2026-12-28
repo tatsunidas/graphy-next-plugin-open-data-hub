@@ -26,7 +26,7 @@
     },
     {
       "name": "open_data_local_status",
-      "description": "Report whether the datasets in the Open Data Hub catalog, and the datasets previously imported with it, are present in the local archive now (status, number of studies and images). Read only; returns no patient information and does not download anything.",
+      "description": "Report whether the datasets in the Open Data Hub catalog, and the datasets previously imported with it, are present in the local archive now (status, number of series or studies, images). Read only; returns no patient information and does not download anything.",
       "effect": "read",
       "parameters": { "type": "object", "properties": {}, "required": [] }
     }

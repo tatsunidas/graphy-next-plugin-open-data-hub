@@ -78,6 +78,7 @@ export function parseZenodoRecord(raw: unknown): Dataset | null {
     files: shown,
     moreFiles: files.length - shown.length,
     studyInstanceUIDs: (Array.isArray(r.studyInstanceUIDs) ? r.studyInstanceUIDs : []).filter(isUid),
+    seriesInstanceUIDs: [],
     expectedInstances: null,
     notes: [],
   };

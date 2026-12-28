@@ -1,5 +1,5 @@
 {
-  "version": "2026-12-18",
+  "version": "2026-12-28",
   "datasets": [
     {
       "id": "tcia-prostate-mri-us-biopsy-0215-dwi",
@@ -15,6 +15,9 @@
       "expectedInstances": 24,
       "studyInstanceUIDs": [
         "1.3.6.1.4.1.14519.5.2.1.171158890427293367842503808015711470941"
+      ],
+      "seriesInstanceUIDs": [
+        "1.3.6.1.4.1.14519.5.2.1.78485505130860068157010350516995609658"
       ],
       "notes": [
         "tcia-citation"

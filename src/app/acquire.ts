@@ -1,4 +1,4 @@
-import type { AcquiredRecord, Presence } from "../core/local";
+import type { AcquiredRecord, Presence, SeriesCount, SeriesPresence } from "../core/local";
 import type { Dataset, DatasetFile } from "../core/types";
 
 /** 取得に使う host の一部（テストで偽物に差し替えられる形）。 */
@@ -12,7 +12,12 @@ export interface AcquireHost {
     discardDownload: (downloadId: string) => Promise<void>;
   };
   findStudies: (req: { studyInstanceUIDs: string[] }) => Promise<Presence[]>;
+  /** シリーズの照会。無い本体（0.10.0・0.11.0）では、検査の単位で記録する。 */
+  findSeries?: (req: { seriesInstanceUIDs: string[] }) => Promise<SeriesPresence[]>;
 }
+
+/** 本体の照会は 1 回に 500 件まで。 */
+const MAX_LOOKUP = 500;
 
 export type AcquireStage = "downloading" | "importing" | "checking";
 
@@ -44,7 +49,8 @@ export type AcquireOutcome =
   | { ok: false; cancelled: boolean; error: string; message: string; fileName: string | null };
 
 /**
- * 選んだファイルを順に、取得 → 照合 → 取り込み（本体の確認）し、取り込んだ検査を本体に照会して記録を作る。
+ * 選んだファイルを順に、取得 → 照合 → 取り込み（本体の確認）し、取り込んだシリーズを本体に照会して記録を作る。
+ * 記録の枚数は、取り込んだシリーズの枚数の合計（同じ検査に前からあるシリーズは数えない）。
  *
  * 途中で失敗・取り消しになったら、そこで止める（取得したものは本体が消す）。それまでに取り込んだ分があれば、
  * その記録は返す（取り込み済みのものを「無かったこと」にしない）。
@@ -56,6 +62,7 @@ export async function acquire(
   opts: { onProgress?: (p: AcquireProgress) => void; signal?: AbortSignal; now?: () => Date } = {},
 ): Promise<AcquireOutcome> {
   const uids = new Set<string>();
+  const seriesUids = new Set<string>();
   let imported = 0;
   let skipped = 0;
   let failed = 0;
@@ -91,6 +98,7 @@ export async function acquire(
     skipped += imp.skipped ?? 0;
     failed += imp.failed ?? 0;
     for (const u of imp.studyInstanceUIDs ?? []) uids.add(u);
+    for (const u of imp.seriesInstanceUIDs ?? []) seriesUids.add(u);
   }
 
   if (uids.size === 0) {
@@ -100,8 +108,21 @@ export async function acquire(
   }
 
   opts.onProgress?.({ stage: "checking", fileIndex: files.length - 1, fileCount: files.length, fileName: "", receivedBytes: 0, totalBytes: -1 });
-  const presence = await host.findStudies({ studyInstanceUIDs: [...uids] });
-  const instances = presence.filter((p) => p.present).reduce((a, p) => a + p.instances, 0);
+  let instances: number;
+  let series: SeriesCount[] | null = null;
+  if (host.findSeries && seriesUids.size > 0) {
+    series = [];
+    const all = [...seriesUids];
+    for (let i = 0; i < all.length; i += MAX_LOOKUP) {
+      for (const p of await host.findSeries({ seriesInstanceUIDs: all.slice(i, i + MAX_LOOKUP) })) {
+        if (p.present) series.push({ uid: p.seriesInstanceUID, instances: p.instances });
+      }
+    }
+    instances = series.reduce((a, s) => a + s.instances, 0);
+  } else {
+    const presence = await host.findStudies({ studyInstanceUIDs: [...uids] });
+    instances = presence.filter((p) => p.present).reduce((a, p) => a + p.instances, 0);
+  }
   const record: AcquiredRecord = {
     key: dataset.key,
     title: dataset.title,
@@ -111,6 +132,7 @@ export async function acquire(
     acquiredAt: (opts.now?.() ?? new Date()).toISOString(),
     studyInstanceUIDs: [...uids],
     instances,
+    ...(series ? { series } : {}),
   };
   return {
     ok: true,

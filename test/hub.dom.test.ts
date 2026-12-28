@@ -11,6 +11,9 @@ const bundled = JSON.parse(readFileSync("catalog.json", "utf8"));
 const item = bundled.datasets[0];
 const URL0: string = item.files[0].url;
 const STUDY: string = item.studyInstanceUIDs[0];
+const SERIES: string = item.seriesInstanceUIDs[0];
+/** 同じ検査の、カタログには無い別のシリーズ。 */
+const SIBLING = `${STUDY}.777`;
 const KEY = `catalog:${item.id}`;
 
 const tick = async (n = 12) => {
@@ -33,7 +36,7 @@ describe("文言", () => {
 
 describe("Hub の画面", () => {
   it("既定のまま: カタログが出て、未取得 → 確認 → 取得 → 手元にあり、記録が保存される", async () => {
-    const f = makeFakeHost({ files: { [URL0]: { bytes: 137366, kind: "zip", studies: { [STUDY]: 24 } } } });
+    const f = makeFakeHost({ files: { [URL0]: { bytes: 137366, kind: "zip", series: { [SERIES]: { study: STUDY, n: 24 } } } } });
     const { el } = mount(f);
     await tick();
     const cards = qa(el, "odh-card");
@@ -85,7 +88,7 @@ describe("Hub の画面", () => {
   it("本体で検査を消すと「削除済み」になる（記録ではなく本体の照会で決める）", async () => {
     const rec = { key: KEY, title: item.title, source: "tcia", licenseName: "L", landingUrl: null, acquiredAt: "2026-12-18T00:00:00.000Z", studyInstanceUIDs: [STUDY], instances: 24 };
     const f = makeFakeHost({ settings: { acquired: [rec] } });
-    f.archive.set(STUDY, 24);
+    f.stored.set(SERIES, { study: STUDY, n: 24 });
     const { el } = mount(f);
     await tick();
     expect(q(el, "odh-status")!.dataset.status).toBe("present");
@@ -102,14 +105,76 @@ describe("Hub の画面", () => {
 
   it("この Hub を通さずに入れた同じ検査は「別の経路」と出る", async () => {
     const f = makeFakeHost();
-    f.archive.set(STUDY, 24);
+    f.stored.set(SERIES, { study: STUDY, n: 24 });
     const { el } = mount(f);
     await tick();
     expect(q(el, "odh-status")!.dataset.status).toBe("present-elsewhere");
   });
 
+  it("同じ検査の別のシリーズだけが手元にあっても「未取得」のまま。取得すると、枚数はそのシリーズの枚数", async () => {
+    const f = makeFakeHost({ files: { [URL0]: { bytes: 137366, kind: "zip", series: { [SERIES]: { study: STUDY, n: 24 } } } } });
+    f.stored.set(SIBLING, { study: STUDY, n: 30 });
+    const { el } = mount(f);
+    await tick();
+    const chip = q(el, "odh-status")!;
+    expect(chip.dataset.status).toBe("not-acquired");
+    expect(chip.dataset.basis).toBe("series");
+    expect(f.calls.findSeries.flat()).toContain(SERIES);
+
+    q<HTMLButtonElement>(el, "odh-acquire")!.click();
+    const check = q<HTMLInputElement>(el, "odh-confirm-check")!;
+    check.checked = true;
+    check.dispatchEvent(new Event("change"));
+    q<HTMLButtonElement>(el, "odh-confirm-go")!.click();
+    await tick(40);
+    expect(q(el, "odh-status")!.dataset.status).toBe("present");
+    expect(q(el, "odh-status")!.title).toBe("シリーズ 1/1・画像 24 枚");
+    expect(q(el, "odh-result")!.dataset.kind).toBe("ok"); // 期待 24 枚に対して 24 枚（検査全体の 54 枚ではない）
+    expect(q(el, "odh-result")!.textContent).toContain("画像 24 枚（シリーズ 1 本）");
+    const saved = (f.settings().acquired as { instances: number; series: unknown }[])[0];
+    expect(saved.instances).toBe(24);
+    expect(saved.series).toEqual([{ uid: SERIES, instances: 24 }]);
+
+    // 同じ検査の別のシリーズを本体で消しても、取り込んだシリーズは「手元にあり」のまま
+    f.stored.delete(SIBLING);
+    q<HTMLButtonElement>(el, "odh-tab-local")!.click();
+    await tick();
+    q<HTMLButtonElement>(el, "odh-refresh")!.click();
+    await tick();
+    expect(q(q(el, "odh-local-card")!, "odh-status")!.dataset.status).toBe("present");
+    // 取り込んだシリーズだけを消すと「削除済み」
+    f.stored.delete(SERIES);
+    f.stored.set(SIBLING, { study: STUDY, n: 30 });
+    q<HTMLButtonElement>(el, "odh-refresh")!.click();
+    await tick();
+    expect(q(q(el, "odh-local-card")!, "odh-status")!.dataset.status).toBe("removed");
+  });
+
+  it("シリーズの照会が無い本体: 同じ検査があるだけなら「同じ検査が手元にあり（シリーズは未確認）」と出し、「手元にあり」と言わない", async () => {
+    const f = makeFakeHost({ legacyCore: true });
+    f.stored.set(SIBLING, { study: STUDY, n: 30 });
+    const { el } = mount(f);
+    await tick();
+    const chip = q(el, "odh-status")!;
+    expect(chip.dataset.status).toBe("study-present");
+    expect(chip.textContent).toBe("同じ検査が手元にあり（シリーズは未確認）");
+    expect(q(el, "odh-acquire")!.textContent).toBe(DICTS.ja.acquire);
+  });
+
+  it("0.1.0 の記録（シリーズなし）は、検査の単位で確かめたことを詳細に出す", async () => {
+    const rec = { key: KEY, title: item.title, source: "tcia", licenseName: "L", landingUrl: null, acquiredAt: "2026-12-18T00:00:00.000Z", studyInstanceUIDs: [STUDY], instances: 24 };
+    const f = makeFakeHost({ settings: { acquired: [rec] } });
+    f.stored.set(SERIES, { study: STUDY, n: 24 });
+    const { el } = mount(f);
+    await tick();
+    const chip = q(el, "odh-status")!;
+    expect(chip.dataset.status).toBe("present");
+    expect(chip.dataset.basis).toBe("study");
+    expect(chip.title).toContain("検査の単位で確認");
+  });
+
   it("本体の確認で取り消したら、記録を作らず「取り消しました」と出す", async () => {
-    const f = makeFakeHost({ confirmImport: false, files: { [URL0]: { bytes: 1, kind: "zip", studies: { [STUDY]: 24 } } } });
+    const f = makeFakeHost({ confirmImport: false, files: { [URL0]: { bytes: 1, kind: "zip", series: { [SERIES]: { study: STUDY, n: 24 } } } } });
     const { el } = mount(f);
     await tick();
     q<HTMLButtonElement>(el, "odh-acquire")!.click();
@@ -322,10 +387,19 @@ describe("activate と AI ツール", () => {
     const f = makeFakeHost();
     const none = await aiTools.open_data_local_status({}, f.host);
     expect(none.items![0]).toMatchObject({ key: KEY, status: "not-acquired", images: 0 });
-    f.archive.set(STUDY, 24);
+    f.stored.set(SERIES, { study: STUDY, n: 24 });
     const some = await aiTools.open_data_local_status({}, f.host);
-    expect(some.items![0]).toMatchObject({ key: KEY, status: "present-elsewhere", studiesPresent: 1, images: 24 });
+    expect(some.items![0]).toMatchObject({ key: KEY, status: "present-elsewhere", checkedPer: "series", seriesPresent: 1, seriesKnown: 1, images: 24 });
     expect(JSON.stringify(some)).not.toContain(STUDY); // UID は返さない
+    expect(JSON.stringify(some)).not.toContain(SERIES);
+    // 同じ検査の別のシリーズだけがあるときは「未取得」
+    const g = makeFakeHost();
+    g.stored.set(SIBLING, { study: STUDY, n: 30 });
+    expect((await aiTools.open_data_local_status({}, g.host)).items![0]).toMatchObject({ status: "not-acquired", checkedPer: "series", images: 0 });
+    // シリーズの照会が無い本体では、検査の単位で「同じ検査が手元にあり」
+    const old = makeFakeHost({ legacyCore: true });
+    old.stored.set(SIBLING, { study: STUDY, n: 30 });
+    expect((await aiTools.open_data_local_status({}, old.host)).items![0]).toMatchObject({ status: "study-present", checkedPer: "study" });
     expect([f.calls.request.length, f.calls.download.length, f.calls.saveSettings]).toEqual([0, 0, 0]);
   });
 });

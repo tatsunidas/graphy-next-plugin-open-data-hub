@@ -4,8 +4,12 @@
 
 - **通信は本体が代行し、プラグインは画面だけ。** プラグインの画面は CSP で外部に通信できない。通信先を `plugin.json` に宣言し、
   本体（GRAPHY-Next の `host.net`）が、宣言したホスト・https・公開のアドレスだけに GET する。SSRF・照合・取り込みの守りは本体に 1 か所。
-- **「手元にあるか」は本体に聞く。** プラグインが覚えるのは「何を取り込み、どの検査（Study Instance UID）になったか」だけ
-  （`host.saveSettings`）。状態は、その UID を毎回 `host.findStudies` で照会して決める。
+- **「手元にあるか」は本体に聞く。** プラグインが覚えるのは「何を取り込み、どのシリーズ（Series Instance UID）が何枚入ったか」だけ
+  （`host.saveSettings`）。状態は、その UID を毎回 `host.findSeries` で照会して決める。
+  - 単位をシリーズにした理由（2026-12-28）: 検査（Study）の UID と検査全体の枚数で照会していたため、同じ検査の 2 本目のシリーズを
+    未取得なのに「手元にあり」と出し、枚数も検査全体で数えていた（TCIA は 1 シリーズ = 1 件で配る）。
+  - 検査の単位（`host.findStudies`）で確かめるのは、シリーズが分からないときだけ: シリーズの照会が無い本体、0.1.0 の記録、
+    取り込む前のカタログ・Zenodo・Kaggle のデータ。シリーズで配られるデータなのに確かめられないときは、「手元にあり」と言わない。
 - **裏に残さない。** 取得物は本体の作業場所に置かれ、取り込み・失敗・取り消しのどれでも消える。プラグインはファイルを持たない。
 - **秘密は扱わない。** Kaggle の API キーは `host.secrets` に渡すだけで、読み戻せない。画面の状態にも設定にも残さない。
 
@@ -17,7 +21,8 @@
 | `host.net.download` | 取得（空き容量の確認、大きさ・MD5・SHA-256 の照合。返るのは札） |
 | `host.net.importDownload` | 本体の確認のあと取り込み。Study Instance UID が返る |
 | `host.net.discardDownload` | 取り込めない形だったときに消す |
-| `host.findStudies` | UID ごとの有無・シリーズ数・画像数（患者情報なし） |
+| `host.findStudies` | 検査の UID ごとの有無・シリーズ数・画像数（患者情報なし） |
+| `host.findSeries` | シリーズの UID ごとの有無・画像数（患者情報なし）。本体 0.11.0 より後の版。無ければ検査の単位で確かめる |
 | `host.loadSettings` / `host.saveSettings` | 取り込みの記録（患者に紐づかない） |
 | `host.secrets.set/has/delete` | Kaggle の API キー |
 | `host.openWindow` | 窓（取得中は、閉じる前に確認） |

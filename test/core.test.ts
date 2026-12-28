@@ -87,6 +87,7 @@ describe("catalog", () => {
     ["取り込めない形", (x) => (x.files[0].name = "a.nii.gz"), "not-importable"],
     ["知らない取得元", (x) => (x.source = "elsewhere"), "source"],
     ["UID の形", (x) => (x.studyInstanceUIDs = ["abc"]), "studyInstanceUIDs"],
+    ["シリーズの UID の形", (x) => (x.seriesInstanceUIDs = ["1.2", "abc"]), "seriesInstanceUIDs"],
     ["ファイルなし", (x) => (x.files = []), "files"],
     ["id の形", (x) => (x.id = "A B"), "id"],
   ];
@@ -120,19 +121,73 @@ const rec = (over: Partial<AcquiredRecord> = {}): AcquiredRecord => ({ key: "k",
 const p = (uid: string, present: boolean, instances = 0) => ({ studyInstanceUID: uid, present, series: present ? 1 : 0, instances });
 
 describe("local", () => {
+  // 同じ検査 S に、シリーズ A（10 枚）と B（4 枚）。取得元は 1 シリーズ = 1 件で配る
+  const S = "1.2.840.99.1";
+  const A = `${S}.11`;
+  const B = `${S}.22`;
+  const sp = (uid: string, present: boolean, instances = 0) => ({ seriesInstanceUID: uid, present, instances });
+  const dsB = { studyInstanceUIDs: [S], seriesInstanceUIDs: [B] };
+  const recB = (over: Partial<AcquiredRecord> = {}) => rec({ key: `tcia:${B}`, studyInstanceUIDs: [S], instances: 4, series: [{ uid: B, instances: 4 }], ...over });
+
+  it("記録なし・同じ検査の別のシリーズだけが手元にある → 未取得（検査があるだけでは「手元にあり」と言わない）", () => {
+    const s = localState(dsB, null, [p(S, true, 10)], [sp(B, false)]);
+    expect(s.status).toBe("not-acquired");
+    expect(s).toMatchObject({ basis: "series", presentSeries: 0, totalSeries: 1, instances: 0 });
+  });
+  it("記録なし・そのシリーズが手元にある → 別の経路。枚数はそのシリーズの枚数", () => {
+    const s = localState(dsB, null, [p(S, true, 14)], [sp(B, true, 4)]);
+    expect(s).toMatchObject({ status: "present-elsewhere", basis: "series", presentSeries: 1, totalSeries: 1, instances: 4 });
+  });
+  it("記録あり・同じ検査の別のシリーズを消しても、取り込んだシリーズがあれば → 手元にあり", () => {
+    // 検査の枚数は 14 → 4 に減ったが、取り込んだシリーズ B は 4 枚のまま
+    const s = localState(dsB, recB(), [p(S, true, 4)], [sp(B, true, 4)]);
+    expect(s).toMatchObject({ status: "present", basis: "series", presentSeries: 1, totalSeries: 1, instances: 4 });
+  });
+  it("記録あり・取り込んだシリーズだけを消した（検査は残っている）→ 削除済み", () => {
+    expect(localState(dsB, recB(), [p(S, true, 10)], [sp(B, false)]).status).toBe("removed");
+  });
+  it("記録あり・シリーズの枚数が減った／一部のシリーズが無い → 一部だけ", () => {
+    expect(localState(dsB, recB(), [p(S, true, 13)], [sp(B, true, 3)]).status).toBe("partial");
+    const two = recB({ series: [{ uid: A, instances: 10 }, { uid: B, instances: 4 }], instances: 14 });
+    expect(localState(null, two, [p(S, true, 10)], [sp(A, true, 10), sp(B, false)])).toMatchObject({ status: "partial", presentSeries: 1, totalSeries: 2, instances: 10 });
+  });
+  it("シリーズの照会が無い本体（null）: 記録なしで同じ検査がある → 「同じ検査が手元にあり（シリーズは未確認）」", () => {
+    const s = localState(dsB, null, [p(S, true, 10)], null);
+    expect(s).toMatchObject({ status: "study-present", basis: "study", presentStudies: 1 });
+    expect(localState(dsB, null, [p(S, false)], null).status).toBe("not-acquired");
+  });
+  it("0.1.0 の記録（シリーズを持たない）は、検査の単位で判定する", () => {
+    const old = rec({ studyInstanceUIDs: [S], instances: 10 });
+    expect(localState(dsB, old, [p(S, true, 14)], [sp(B, false)])).toMatchObject({ status: "present", basis: "study" });
+  });
+  it("記録の読み書き: シリーズを保つ。形の違うシリーズは落とす", () => {
+    const r = recB({ series: [{ uid: B, instances: 4 }] });
+    expect(readRecords(writeRecords({}, [r]))[0].series).toEqual([{ uid: B, instances: 4 }]);
+    const raw = { acquired: [{ ...r, series: [{ uid: "x' or 1=1", instances: 4 }, { uid: B, instances: -3 }, 7] }] };
+    expect(readRecords(raw)[0].series).toEqual([{ uid: B, instances: 0 }]);
+    expect(readRecords({ acquired: [{ ...rec(), series: "x" }] })[0].series).toBeUndefined();
+  });
+  it("記録を足す: 同じ鍵はシリーズを合わせ、枚数はシリーズの合計。0.1.0 の記録は置き換える", () => {
+    const merged = addRecord([recB({ series: [{ uid: A, instances: 10 }], instances: 10 })], recB())[0];
+    expect(merged.series).toEqual([{ uid: A, instances: 10 }, { uid: B, instances: 4 }]);
+    expect(merged.instances).toBe(14);
+    const replaced = addRecord([rec({ key: `tcia:${B}`, studyInstanceUIDs: [S], instances: 14 })], recB())[0];
+    expect(replaced.series).toEqual([{ uid: B, instances: 4 }]);
+    expect(replaced.instances).toBe(4);
+  });
   it("記録なし・UID も手元に無い → 未取得", () => {
     expect(localState({ studyInstanceUIDs: ["1.2"] }, null, [p("1.2", false)]).status).toBe("not-acquired");
     expect(localState({ studyInstanceUIDs: [] }, null, []).status).toBe("not-acquired");
   });
   it("記録なし・同じ検査が手元にある → 別の経路", () => {
     const s = localState({ studyInstanceUIDs: ["1.2"] }, null, [p("1.2", true, 24)]);
-    expect(s).toEqual({ status: "present-elsewhere", presentStudies: 1, totalStudies: 1, instances: 24 });
+    expect(s).toEqual({ status: "present-elsewhere", basis: "study", presentStudies: 1, totalStudies: 1, presentSeries: 0, totalSeries: 0, instances: 24 });
   });
   it("記録あり・全部ある → 手元にあり", () => {
     expect(localState(null, rec(), [p("1.2", true, 10), p("1.3", true, 20)]).status).toBe("present");
   });
   it("記録あり・検査が 1 つ無い → 一部だけ", () => {
-    expect(localState(null, rec(), [p("1.2", true, 10), p("1.3", false)])).toEqual({ status: "partial", presentStudies: 1, totalStudies: 2, instances: 10 });
+    expect(localState(null, rec(), [p("1.2", true, 10), p("1.3", false)])).toEqual({ status: "partial", basis: "study", presentStudies: 1, totalStudies: 2, presentSeries: 0, totalSeries: 0, instances: 10 });
   });
   it("記録あり・枚数が減った → 一部だけ", () => {
     expect(localState(null, rec(), [p("1.2", true, 10), p("1.3", true, 19)]).status).toBe("partial");

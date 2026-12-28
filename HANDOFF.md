@@ -12,7 +12,13 @@
 
 ## 1. 現在の状態
 
-- main: 0.1.0（`engines.graphy >=0.10.0`、AGPL-3.0-or-later）。`npm run verify` は合格（テスト 76 件）。
+- 2026-12-28: 「手元にあるか」を**シリーズの単位**で確かめるようにした（0.1.0 は検査の単位で、同じ検査の 2 本目のシリーズを未取得なのに
+  「手元にあり」と出していた）。本体に `host.findSeries` と、`net.importDownload` の結果の `seriesInstanceUIDs` を足した（GRAPHY-Next #1106。
+  本体 0.11.0 には入っていない）。無い本体では検査の単位のまま動き、「同じ検査が手元にあり（シリーズは未確認）」と出す。
+  版は 0.1.0 のまま（リリースしていない）。本体に同梱されている 0.1.0 には、この修正は入っていない。
+  実アプリ（本体の `automator/src/spike/openDataHubCheck.ts` の 7b。実際の TCIA の、同じ検査の 2 本のシリーズ）で確認。
+
+- main: 0.1.0（`engines.graphy >=0.10.0`、AGPL-3.0-or-later）。`npm run verify` は合格（2026-12-28 時点でテスト 92 件）。
 - タグ `v0.1.0` → 署名つきの下書き Release（zip・sha256・minisig・minisign.pub）。sha256 と、本体の公式鍵での署名の検証は合格。
 - 本体側: 同梱リスト（`desktop/bundled-plugins.json`）に Hub 0.1.0 を足し、版を 0.10.0 にする PR が GRAPHY-Next #1058。本体 0.10.0 は未リリース。
 - 実アプリで確かめたこと（2026-12-22）:

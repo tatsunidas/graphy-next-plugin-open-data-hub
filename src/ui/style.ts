@@ -25,6 +25,7 @@ export const STYLE = `
 .odh-src{background:#d9e2ec;color:#102a43;font-weight:600}
 .odh-st-present{background:#c6f7e2;color:#014d40}
 .odh-st-present-elsewhere{background:#c6f7e2;color:#014d40}
+.odh-st-study-present{background:#fff3c4;color:#8d2b0b}
 .odh-st-partial{background:#fff3c4;color:#8d2b0b}
 .odh-st-removed{background:#ffe3e3;color:#8a041a}
 .odh-files{margin-top:8px;border-top:1px solid #e4e7eb;max-height:220px;overflow:auto}

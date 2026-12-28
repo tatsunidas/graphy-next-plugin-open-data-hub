@@ -20,6 +20,7 @@ const ds = (over: Partial<Dataset> = {}): Dataset => ({
   ],
   moreFiles: 0,
   studyInstanceUIDs: [],
+  seriesInstanceUIDs: [],
   expectedInstances: null,
   notes: [],
   ...over,
@@ -34,7 +35,7 @@ describe("acquire", () => {
     const out = await acquire(f.host, d, d.files, { now, onProgress: (p) => stages.push(`${p.stage}:${p.fileIndex}`) });
     expect(out.ok).toBe(true);
     if (!out.ok) return;
-    expect(out.record).toEqual({ key: "zenodo:1", title: "T", source: "zenodo", licenseName: "cc-by-4.0", landingUrl: "https://doi.org/10.5281/zenodo.1", acquiredAt: "2026-12-18T03:00:00.000Z", studyInstanceUIDs: ["1.2", "1.3"], instances: 24 });
+    expect(out.record).toEqual({ key: "zenodo:1", title: "T", source: "zenodo", licenseName: "cc-by-4.0", landingUrl: "https://doi.org/10.5281/zenodo.1", acquiredAt: "2026-12-18T03:00:00.000Z", studyInstanceUIDs: ["1.2", "1.3"], instances: 24, series: [{ uid: "1.2.1", instances: 20 }, { uid: "1.3.1", instances: 4 }] });
     expect([out.imported, out.skipped, out.failed, out.verifiedFiles, out.fileCount]).toEqual([24, 0, 0, 1, 2]);
     expect(out.stopped).toBeNull();
     // 照合の値は、そのまま本体へ渡る
@@ -91,12 +92,13 @@ describe("acquire", () => {
     const d = ds();
     expect(await acquire(f.host, d, [d.files[1]], { now })).toMatchObject({ ok: false, error: "no-dicom" });
   });
-  it("既にある検査は飛ばした数に入り、記録の枚数は本体の照会の値", async () => {
+  it("既にある検査を取り込み直しても、記録の枚数は本体の照会の値（増えない）", async () => {
     const f = makeFakeHost({ files: { [U1]: { bytes: 100, md5: MD5, kind: "zip", studies: { "1.2": 20 } } } });
     f.archive.set("1.2", 20);
     const d = ds();
     const out = await acquire(f.host, d, [d.files[0]], { now });
-    expect(out.ok && [out.imported, out.skipped, out.record.instances]).toEqual([0, 20, 20]);
+    expect(out.ok && [out.imported, out.skipped, out.record.instances]).toEqual([20, 0, 20]);
+    expect(f.archive.get("1.2")).toBe(20);
   });
   it("期待した枚数に足りなければ印を付ける（取り込みは済んでいる）", async () => {
     const f = makeFakeHost({ files: { [U2]: { bytes: 50, kind: "zip", studies: { "1.3": 23 } } } });
@@ -113,5 +115,51 @@ describe("acquire", () => {
     const d = ds({ files: [{ name: "o_s.zip", url, bytes: 5, importable: true, secret: "kaggle-token" }] });
     await acquire(f.host, d, d.files, { now });
     expect(f.calls.download[0]).toEqual({ url, secret: "kaggle-token" });
+  });
+
+  // 同じ検査（Study）に、取得元の別々の 1 件として配られるシリーズ（TCIA は 1 シリーズ = 1 件）
+  const S = "1.2.840.99.1";
+  const A = `${S}.11`;
+  const B = `${S}.22`;
+  const UA = "https://services.cancerimagingarchive.net/nbia-api/services/v1/getImage?SeriesInstanceUID=" + A;
+  const UB = "https://services.cancerimagingarchive.net/nbia-api/services/v1/getImage?SeriesInstanceUID=" + B;
+  const tcia = (series: string, url: string, n: number): Dataset =>
+    ds({ key: `tcia:${series}`, source: "tcia", files: [{ name: `${series}.zip`, url, bytes: 100, importable: true }], studyInstanceUIDs: [S], seriesInstanceUIDs: [series], expectedInstances: n });
+  const twoSeries = () => makeFakeHost({ files: { [UA]: { bytes: 100, kind: "zip", series: { [A]: { study: S, n: 10 } } }, [UB]: { bytes: 100, kind: "zip", series: { [B]: { study: S, n: 4 } } } } });
+
+  it("同じ検査の 2 本目のシリーズを取得しても、記録の枚数はそのシリーズの枚数（検査全体ではない）", async () => {
+    const f = twoSeries();
+    const a = tcia(A, UA, 10);
+    const b = tcia(B, UB, 4);
+    const outA = await acquire(f.host, a, a.files, { now });
+    const outB = await acquire(f.host, b, b.files, { now });
+    expect(outA.ok && outB.ok).toBe(true);
+    if (!outA.ok || !outB.ok) return;
+    expect(outA.record.instances).toBe(10);
+    expect(outB.record.instances).toBe(4);
+    expect(outB.record.series).toEqual([{ uid: B, instances: 4 }]);
+    expect(outB.fewerThanExpected).toBe(false);
+    expect(f.archive.get(S)).toBe(14);
+  });
+
+  it("既に手元にある検査にシリーズが足される取り込みでも、記録の枚数は取り込んだシリーズの枚数", async () => {
+    const f = makeFakeHost({ files: { [U1]: { bytes: 100, md5: MD5, kind: "zip", series: { [B]: { study: S, n: 4 } } } } });
+    f.stored.set(A, { study: S, n: 10 });
+    const d = ds();
+    const out = await acquire(f.host, d, [d.files[0]], { now });
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    expect(out.record.instances).toBe(4);
+    expect(out.record.series).toEqual([{ uid: B, instances: 4 }]);
+  });
+
+  it("シリーズの照会が無い本体では、検査の単位で記録する（シリーズは持たない）", async () => {
+    const f = makeFakeHost({ legacyCore: true, files: { [U1]: { bytes: 100, md5: MD5, kind: "zip", studies: { "1.2": 20 } } } });
+    const d = ds();
+    const out = await acquire(f.host, d, [d.files[0]], { now });
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    expect(out.record.instances).toBe(20);
+    expect(out.record.series).toBeUndefined();
   });
 });

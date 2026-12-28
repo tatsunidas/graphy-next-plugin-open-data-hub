@@ -1,7 +1,7 @@
 /// <reference path="../graphy-plugin.d.ts" />
 import catalogJson from "../catalog.json";
 import { parseCatalog } from "./core/catalog";
-import { localState, readRecords, uidsToCheck } from "./core/local";
+import { localState, readRecords, seriesToCheck, uidsToCheck } from "./core/local";
 import { mountHub, type HubHost } from "./ui/hubWindow";
 import { translator } from "./ui/messages";
 
@@ -60,17 +60,24 @@ export const aiTools = {
     if (!host.findStudies || !host.loadSettings) return { error: "not-available" };
     const c = parseCatalog(catalogJson);
     const records = readRecords(await host.loadSettings());
-    const keys = new Map<string, { title: string; uids: string[] }>();
-    for (const d of c.datasets) keys.set(d.key, { title: d.title, uids: d.studyInstanceUIDs });
-    for (const r of records) if (!keys.has(r.key)) keys.set(r.key, { title: r.title, uids: [] });
+    const keys = new Map<string, { title: string; uids: string[]; series: string[] }>();
+    for (const d of c.datasets) keys.set(d.key, { title: d.title, uids: d.studyInstanceUIDs, series: d.seriesInstanceUIDs });
+    for (const r of records) if (!keys.has(r.key)) keys.set(r.key, { title: r.title, uids: [], series: [] });
     const all = [...new Set([...keys.values()].flatMap((k) => k.uids).concat(records.flatMap((r) => r.studyInstanceUIDs)))].slice(0, 500);
     const presence = all.length ? await host.findStudies({ studyInstanceUIDs: all }) : [];
+    // シリーズの照会がある本体では、シリーズの単位で確かめる（同じ検査の別のシリーズと取り違えない）
+    const allSeries = [...new Set([...keys.values()].flatMap((k) => k.series).concat(records.flatMap((r) => seriesToCheck(null, r))))].slice(0, 500);
+    const seriesPresence = host.findSeries ? (allSeries.length ? await host.findSeries({ seriesInstanceUIDs: allSeries }) : []) : null;
     const items = [...keys.entries()].slice(0, 20).map(([key, k]) => {
       const rec = records.find((r) => r.key === key) ?? null;
-      const ds = { studyInstanceUIDs: k.uids };
+      const ds = { studyInstanceUIDs: k.uids, seriesInstanceUIDs: k.series };
       const wanted = new Set(uidsToCheck(ds, rec));
-      const st = localState(ds, rec, presence.filter((p) => wanted.has(p.studyInstanceUID)));
-      return { key, title: k.title.slice(0, 120), status: st.status, studiesPresent: st.presentStudies, studiesKnown: st.totalStudies, images: st.instances };
+      const wantedSeries = new Set(seriesToCheck(ds, rec));
+      const st = localState(ds, rec, presence.filter((p) => wanted.has(p.studyInstanceUID)), seriesPresence ? seriesPresence.filter((p: { seriesInstanceUID: string }) => wantedSeries.has(p.seriesInstanceUID)) : null);
+      return {
+        key, title: k.title.slice(0, 120), status: st.status, checkedPer: st.basis,
+        studiesPresent: st.presentStudies, studiesKnown: st.totalStudies, seriesPresent: st.presentSeries, seriesKnown: st.totalSeries, images: st.instances,
+      };
     });
     return { count: items.length, items };
   },

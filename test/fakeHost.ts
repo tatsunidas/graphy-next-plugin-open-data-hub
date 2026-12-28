@@ -1,4 +1,4 @@
-import type { Presence } from "../src/core/local";
+import type { Presence, SeriesPresence } from "../src/core/local";
 
 /**
  * 本体の host の偽物。実装（frontend/src/plugins/pluginNetApi.ts）と同じ形・同じ厳しさにする:
@@ -8,17 +8,36 @@ export interface FakeFile {
   bytes: number;
   md5?: string;
   kind: "dicom" | "zip" | "other";
-  /** 取り込むと入る検査（UID → 枚数）。 */
+  /** 取り込むと入る検査（UID → 枚数）。シリーズは検査ごとに 1 本（`<検査の UID>.1`）とみなす。 */
   studies?: Record<string, number>;
+  /** 取り込むと入るシリーズ（シリーズの UID → 検査の UID と枚数）。同じ検査に複数のシリーズを入れるときに使う。 */
+  series?: Record<string, { study: string; n: number }>;
 }
 
-export function makeFakeHost(opts: { locale?: string; files?: Record<string, FakeFile>; settings?: Record<string, unknown>; confirmImport?: boolean; request?: (url: string, secret?: string) => { status: number; body: string } } = {}) {
+export function makeFakeHost(opts: { /** シリーズの照会が無い本体（0.10.0・0.11.0）を模す。 */ legacyCore?: boolean; locale?: string; files?: Record<string, FakeFile>; settings?: Record<string, unknown>; confirmImport?: boolean; request?: (url: string, secret?: string) => { status: number; body: string } } = {}) {
   const files = opts.files ?? {};
-  const archive = new Map<string, number>();
+  /** 保管庫: シリーズの UID → 検査の UID と枚数。 */
+  const stored = new Map<string, { study: string; n: number }>();
+  const studyCount = (uid: string) => [...stored.values()].filter((v) => v.study === uid).reduce((a, v) => a + v.n, 0);
+  const studySeries = (uid: string) => [...stored.values()].filter((v) => v.study === uid).length;
+  /** 検査の UID → 枚数（読むだけ。テストの確認用）。 */
+  const archive = {
+    has: (uid: string) => studyCount(uid) > 0,
+    get: (uid: string) => (studyCount(uid) > 0 ? studyCount(uid) : undefined),
+    get size() {
+      return new Set([...stored.values()].map((v) => v.study)).size;
+    },
+    /** 検査を 1 本のシリーズ（`<検査の UID>.1`）として置く。 */
+    set: (uid: string, n: number) => void stored.set(`${uid}.1`, { study: uid, n }),
+    /** 検査ごと消す。 */
+    delete: (uid: string) => {
+      for (const [k, v] of [...stored]) if (v.study === uid) stored.delete(k);
+    },
+  };
   const downloads = new Map<string, FakeFile>();
   let settings: Record<string, unknown> = JSON.parse(JSON.stringify(opts.settings ?? {}));
   const secrets = new Map<string, string>();
-  const calls = { request: [] as { url: string; secret?: string }[], download: [] as any[], importDownload: [] as string[], discard: [] as string[], findStudies: [] as string[][], saveSettings: 0, notify: [] as string[] };
+  const calls = { request: [] as { url: string; secret?: string }[], download: [] as any[], importDownload: [] as string[], discard: [] as string[], findStudies: [] as string[][], findSeries: [] as string[][], saveSettings: 0, notify: [] as string[] };
   let seq = 0;
   const state = { confirmImport: opts.confirmImport ?? true, saveOk: true };
 
@@ -53,15 +72,19 @@ export function makeFakeHost(opts: { locale?: string; files?: Record<string, Fak
         downloads.delete(id);
         if (!state.confirmImport) return { ok: false, cancelled: true, error: "cancelled" };
         let imported = 0;
-        let skipped = 0;
-        for (const [uid, n] of Object.entries(f.studies ?? {})) {
-          if (archive.has(uid)) skipped += n;
-          else {
-            archive.set(uid, n);
-            imported += n;
-          }
+        const skipped = 0;
+        const incoming: Record<string, { study: string; n: number }> = { ...(f.series ?? {}) };
+        for (const [uid, n] of Object.entries(f.studies ?? {})) incoming[`${uid}.1`] = { study: uid, n };
+        const studies = new Set<string>();
+        const series: string[] = [];
+        for (const [uid, v] of Object.entries(incoming)) {
+          // 本体は、既にある画像も取り込み直す（上書き。「スキップ」は DICOM でないファイルの数）
+          stored.set(uid, v);
+          imported += v.n;
+          studies.add(v.study);
+          series.push(uid);
         }
-        return { ok: true, imported, skipped, failed: 0, errors: [], studyInstanceUIDs: Object.keys(f.studies ?? {}) };
+        return { ok: true, imported, skipped, failed: 0, errors: [], studyInstanceUIDs: [...studies], ...(opts.legacyCore ? {} : { seriesInstanceUIDs: series }) };
       },
       discardDownload: async (id: string) => {
         calls.discard.push(id);
@@ -70,8 +93,16 @@ export function makeFakeHost(opts: { locale?: string; files?: Record<string, Fak
     },
     findStudies: async (req: { studyInstanceUIDs: string[] }): Promise<Presence[]> => {
       calls.findStudies.push(req.studyInstanceUIDs);
-      return req.studyInstanceUIDs.map((u) => ({ studyInstanceUID: u, present: archive.has(u), series: archive.has(u) ? 1 : 0, instances: archive.get(u) ?? 0 }));
+      return req.studyInstanceUIDs.map((u) => ({ studyInstanceUID: u, present: archive.has(u), series: studySeries(u), instances: archive.get(u) ?? 0 }));
     },
+    ...(opts.legacyCore
+      ? {}
+      : {
+          findSeries: async (req: { seriesInstanceUIDs: string[] }): Promise<SeriesPresence[]> => {
+            calls.findSeries.push(req.seriesInstanceUIDs);
+            return req.seriesInstanceUIDs.map((u) => ({ seriesInstanceUID: u, present: stored.has(u), instances: stored.get(u)?.n ?? 0 }));
+          },
+        }),
     loadSettings: async () => JSON.parse(JSON.stringify(settings)),
     saveSettings: async (v: Record<string, unknown>) => {
       calls.saveSettings++;
@@ -89,5 +120,5 @@ export function makeFakeHost(opts: { locale?: string; files?: Record<string, Fak
       delete: async (name: string) => secrets.delete(name),
     },
   };
-  return { host, calls, archive, downloads, state, secrets, settings: () => settings };
+  return { host, calls, stored, archive, downloads, state, secrets, settings: () => settings };
 }
